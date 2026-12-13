@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blank Binder</title><style>
+:root { --background: #fff; --binder-shadow: rgba(12,18,36,.35); }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { padding: 0; border: 0; cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible { outline: 2px solid #a17a3c; outline-offset: -6px; }
+.binder-stage {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--background);
+}
+.binder-book {
+  width: min(94vw, calc((100svh - 64px) * 1.694), 1040px);
+}
+.pixel-canvas { image-rendering: pixelated; }
+.binder-page-control {
+  position: absolute;
+  top: 3%;
+  width: 44%;
+  height: 84%;
+  z-index: 7;
+  border-radius: 0;
+  background: transparent;
+}
+.binder-page-control:hover { background: transparent; }
+.binder-page-control:disabled { opacity: 1; }
+.binder-page-previous { left: 6%; }
+.binder-page-next { right: 6%; }
+.binder-book {
+  position: relative;
+  aspect-ratio: 122 / 72;
+  perspective: 2400px;
+}
+
+.binder-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.binder-base {
+  filter: drop-shadow(0 14px 0 var(--binder-shadow));
+}
+
+.binder-rings {
+  z-index: 6;
+}
+
+/* Page turn: the right-hand sheet swings over the spine like a real binder page. */
+.binder-leaf {
+  position: absolute;
+  z-index: 5;
+  transform-origin: 0% 50%;
+  transform-style: preserve-3d;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.leaf-next {
+  animation: leaf-next 720ms cubic-bezier(0.42, 0.02, 0.3, 1) forwards;
+}
+
+.leaf-prev {
+  animation: leaf-prev 720ms cubic-bezier(0.42, 0.02, 0.3, 1) forwards;
+}
+
+@keyframes leaf-next {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(-180deg); }
+}
+
+@keyframes leaf-prev {
+  from { transform: rotateY(-180deg); }
+  to { transform: rotateY(0deg); }
+}
+
+.leaf-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container-type: size;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.leaf-front {
+  transform: rotateY(0deg);
+}
+
+.leaf-back {
+  transform: rotateY(180deg);
+}
+
+.binder-face-art {
+  position: absolute;
+  display: block;
+  max-width: none;
+}
+
+</style></head><body><main class="binder-stage" aria-label="Binder"><div class="binder-book"></div></main><script>
+const BINDER_PX_W = 122;
+const BINDER_PX_H = 72;
+const BINDER_SLOTS = [
+  { x: 13, y: 7, w: 18, h: 25 },
+  { x: 32, y: 7, w: 18, h: 25 },
+  { x: 13, y: 33, w: 18, h: 25 },
+  { x: 32, y: 33, w: 18, h: 25 },
+  { x: 72, y: 7, w: 18, h: 25 },
+  { x: 91, y: 7, w: 18, h: 25 },
+  { x: 72, y: 33, w: 18, h: 25 },
+  { x: 91, y: 33, w: 18, h: 25 }
+];
+const OUTLINE = [12, 18, 36];
+const LINE_INK = [66, 46, 32];
+const COVER_DARKEST = [62, 14, 18];
+const COVER_DARK = [104, 22, 24];
+const COVER_MID = [152, 34, 32];
+const COVER_LIT = [194, 54, 46];
+const COVER_STITCH = [124, 28, 28];
+const BRASS_DARK = [132, 92, 28];
+const BRASS_MID = [196, 152, 56];
+const BRASS_LIT = [242, 212, 118];
+const PAGE_CREST = [252, 244, 218];
+const PAGE_BASE = [244, 232, 198];
+const PAGE_SHADE_1 = [232, 216, 178];
+const PAGE_SHADE_2 = [214, 194, 152];
+const PAGE_SHADE_3 = [184, 160, 118];
+const PAGE_SHADE_4 = [142, 118, 82];
+const PAGE_CREASE = [98, 78, 52];
+const METAL_SHADOW = [52, 62, 76];
+const METAL_DARK = [98, 112, 128];
+const METAL_MID = [164, 178, 192];
+const METAL_BRIGHT = [224, 234, 244];
+const METAL_SPEC = [250, 253, 255];
+const HOLE_DARK = [34, 28, 24];
+const RIBBON_MID = [192, 46, 44];
+const RIBBON_LIT = [220, 74, 66];
+const RIBBON_DARK = [126, 24, 26];
+function pageTopY(distFromSpine, distFromOuter) {
+  let y = 2;
+  if (distFromOuter === 0)
+    y += 2;
+  else if (distFromOuter === 1)
+    y += 1;
+  if (distFromSpine === 1)
+    y = Math.max(y, 5);
+  else if (distFromSpine === 2)
+    y = Math.max(y, 4);
+  else if (distFromSpine <= 4)
+    y = Math.max(y, 3);
+  return y;
+}
+function pageBottomY(distFromSpine, distFromOuter) {
+  let y = 61;
+  if (distFromOuter === 0)
+    y -= 1;
+  if (distFromSpine === 1)
+    y = 63;
+  else if (distFromSpine === 2)
+    y = 62;
+  return y;
+}
+function renderBinder(ctx, layer = "all") {
+  const drawBook = layer !== "rings";
+  const drawRings = layer !== "book";
+  const img = ctx.createImageData(BINDER_PX_W, BINDER_PX_H);
+  const data = img.data;
+  const setPx = (x, y, rgb) => {
+    if (x < 0 || x >= BINDER_PX_W || y < 0 || y >= BINDER_PX_H)
+      return;
+    const idx = (y * BINDER_PX_W + x) * 4;
+    data[idx] = rgb[0];
+    data[idx + 1] = rgb[1];
+    data[idx + 2] = rgb[2];
+    data[idx + 3] = 255;
+  };
+  const hasPx = (x, y) => {
+    if (x < 0 || x >= BINDER_PX_W || y < 0 || y >= BINDER_PX_H)
+      return false;
+    return data[(y * BINDER_PX_W + x) * 4 + 3] > 0;
+  };
+  if (drawBook) {
+    for (let y = 4;y <= 70; y++) {
+      for (let x = 1;x <= 120; x++) {
+        if (y === 4 && (x <= 2 || x >= 119) || y === 5 && (x === 1 || x === 120) || y === 69 && (x <= 2 || x >= 119)) {
+          continue;
+        }
+        if (y === 70 && (x < 57 || x > 64))
+          continue;
+        let rgb = COVER_MID;
+        if (y <= 5 || x <= 2)
+          rgb = COVER_LIT;
+        if (x >= 119 || y >= 68)
+          rgb = COVER_DARK;
+        if (y === 69 || y === 70 || x === 120 && y >= 6)
+          rgb = COVER_DARKEST;
+        if ((x === 2 || x === 119) && y >= 8 && y <= 65 && y % 3 === 0) {
+          rgb = COVER_STITCH;
+        }
+        if (y === 68 && x >= 6 && x <= 115 && x % 3 === 0) {
+          rgb = COVER_DARKEST;
+        }
+        setPx(x, y, rgb);
+      }
+    }
+    for (let y = 66;y <= 69; y++) {
+      for (let x = 57;x <= 64; x++) {
+        const dist = Math.abs(x - 60.5);
+        if (y === 66 && dist > 1.6)
+          continue;
+        if (y === 67 && dist > 2.6)
+          continue;
+        setPx(x, y, dist <= 1.6 && y <= 68 ? OUTLINE : COVER_DARKEST);
+      }
+    }
+    const paintCorner = (cx, cy, flipX, flipY) => {
+      for (let dy = 0;dy < 3; dy++) {
+        for (let dx = 0;dx < 3; dx++) {
+          if (dx + dy > 2)
+            continue;
+          const x = cx + dx * flipX;
+          const y = cy + dy * flipY;
+          if (!hasPx(x, y))
+            continue;
+          const shade = flipX > 0 && flipY > 0 ? dx + dy === 0 ? BRASS_LIT : BRASS_MID : dx + dy === 2 ? BRASS_DARK : BRASS_MID;
+          setPx(x, y, shade);
+        }
+      }
+    };
+    paintCorner(2, 5, 1, 1);
+    paintCorner(119, 5, -1, 1);
+    paintCorner(2, 68, 1, -1);
+    paintCorner(119, 68, -1, -1);
+    for (let y = 5;y <= 65; y++) {
+      setPx(4, y, y === 65 ? PAGE_SHADE_4 : PAGE_SHADE_2);
+      setPx(5, y, y === 65 ? PAGE_SHADE_3 : PAGE_BASE);
+      setPx(6, y, y === 65 ? PAGE_SHADE_3 : PAGE_SHADE_1);
+      setPx(115, y, y === 65 ? PAGE_SHADE_4 : PAGE_SHADE_1);
+      setPx(116, y, y === 65 ? PAGE_SHADE_4 : PAGE_SHADE_2);
+      setPx(117, y, y === 65 ? PAGE_CREASE : PAGE_SHADE_3);
+    }
+    for (let x = 6;x <= 115; x++) {
+      const isLeft = x <= 60;
+      const distFromSpine = isLeft ? 60 - x : x - 61;
+      const distFromOuter = isLeft ? Math.max(0, x - 7) : Math.max(0, 114 - x);
+      const topY = pageBottomY(distFromSpine, distFromOuter) + 1;
+      const stackBottom = distFromSpine <= 2 ? 66 : 66;
+      for (let y = topY;y <= stackBottom; y++) {
+        let rgb;
+        const offset = y - topY;
+        if (offset === 0)
+          rgb = PAGE_SHADE_3;
+        else if (offset === 1)
+          rgb = isLeft ? PAGE_BASE : PAGE_SHADE_1;
+        else if (offset === 2)
+          rgb = PAGE_SHADE_2;
+        else if (offset === 3)
+          rgb = isLeft ? PAGE_SHADE_1 : PAGE_SHADE_2;
+        else
+          rgb = PAGE_SHADE_4;
+        if (distFromSpine <= 3) {
+          rgb = distFromSpine <= 1 ? PAGE_CREASE : PAGE_SHADE_4;
+        } else if (distFromOuter <= 1) {
+          rgb = PAGE_SHADE_3;
+        }
+        setPx(x, y, rgb);
+      }
+    }
+    for (let side = 0;side < 2; side++) {
+      const isLeft = side === 0;
+      const startX = isLeft ? 7 : 62;
+      const endX = isLeft ? 59 : 114;
+      for (let x = startX;x <= endX; x++) {
+        const distFromSpine = isLeft ? 60 - x : x - 61;
+        const distFromOuter = isLeft ? x - 7 : 114 - x;
+        const tY = pageTopY(distFromSpine, distFromOuter);
+        const bY = pageBottomY(distFromSpine, distFromOuter);
+        for (let y = tY;y <= bY; y++) {
+          if (distFromSpine === 1) {
+            setPx(x, y, PAGE_CREASE);
+            continue;
+          }
+          if (distFromSpine === 2) {
+            setPx(x, y, PAGE_SHADE_4);
+            continue;
+          }
+          if (distFromSpine === 3) {
+            setPx(x, y, PAGE_SHADE_3);
+            continue;
+          }
+          if (distFromSpine === 4) {
+            setPx(x, y, PAGE_SHADE_2);
+            continue;
+          }
+          if (distFromSpine === 5) {
+            setPx(x, y, PAGE_SHADE_1);
+            continue;
+          }
+          if (y === tY) {
+            setPx(x, y, PAGE_CREST);
+            continue;
+          }
+          if (y === bY) {
+            setPx(x, y, PAGE_SHADE_1);
+            continue;
+          }
+          if (distFromOuter === 0) {
+            setPx(x, y, isLeft ? PAGE_CREST : PAGE_SHADE_2);
+            continue;
+          }
+          if (distFromOuter === 1) {
+            setPx(x, y, isLeft ? PAGE_BASE : PAGE_SHADE_1);
+            continue;
+          }
+          setPx(x, y, PAGE_BASE);
+        }
+      }
+    }
+  }
+  const ringYs = [15, 33, 51];
+  if (drawBook) {
+    for (const ry of ringYs) {
+      for (let dy = 0;dy <= 1; dy++) {
+        setPx(55, ry + dy, HOLE_DARK);
+        setPx(56, ry + dy, HOLE_DARK);
+        setPx(65, ry + dy, HOLE_DARK);
+        setPx(66, ry + dy, HOLE_DARK);
+      }
+      for (let x = 56;x <= 65; x++) {
+        if (x < 59 || x > 62)
+          setPx(x, ry + 2, PAGE_SHADE_4);
+      }
+    }
+  }
+  if (drawRings) {
+    for (let y = 5;y <= 65; y++) {
+      setPx(59, y, METAL_SHADOW);
+      setPx(60, y, y % 5 === 0 ? METAL_MID : METAL_DARK);
+      setPx(61, y, METAL_MID);
+      setPx(62, y, METAL_SHADOW);
+    }
+    setPx(60, 6, METAL_BRIGHT);
+    setPx(61, 6, METAL_DARK);
+    setPx(60, 63, METAL_BRIGHT);
+    setPx(61, 63, METAL_DARK);
+    for (const ry of ringYs) {
+      for (let x = 59;x <= 62; x++)
+        setPx(x, ry + 2, OUTLINE);
+      for (let x = 56;x <= 65; x++) {
+        const isEnd = x === 56 || x === 65;
+        const isHighlight = x >= 59 && x <= 61;
+        if (!isEnd) {
+          setPx(x, ry - 1, isHighlight ? METAL_SPEC : x === 58 || x === 62 ? METAL_BRIGHT : METAL_MID);
+        }
+        setPx(x, ry, isEnd ? METAL_DARK : isHighlight ? METAL_BRIGHT : METAL_MID);
+        if (!isEnd) {
+          setPx(x, ry + 1, x === 57 || x === 64 ? METAL_SHADOW : METAL_DARK);
+        }
+      }
+    }
+  }
+  if (drawBook) {
+    for (let y = 63;y <= 70; y++) {
+      for (let x = 18;x <= 21; x++) {
+        if (y === 70 && (x === 19 || x === 20))
+          continue;
+        if (y === 63) {
+          setPx(x, y, RIBBON_DARK);
+        } else if (x === 18) {
+          setPx(x, y, RIBBON_LIT);
+        } else if (x === 21 || y >= 69) {
+          setPx(x, y, RIBBON_DARK);
+        } else {
+          setPx(x, y, RIBBON_MID);
+        }
+      }
+    }
+    for (let y = 5;y <= 65; y++) {
+      setPx(3, y, LINE_INK);
+      setPx(118, y, LINE_INK);
+    }
+    const outlinePixels = [];
+    for (let y = 0;y < BINDER_PX_H; y++) {
+      for (let x = 0;x < BINDER_PX_W; x++) {
+        if (hasPx(x, y))
+          continue;
+        if (hasPx(x - 1, y) || hasPx(x + 1, y) || hasPx(x, y - 1) || hasPx(x, y + 1)) {
+          outlinePixels.push([x, y]);
+        }
+      }
+    }
+    for (const [x, y] of outlinePixels) {
+      setPx(x, y, OUTLINE);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+const book = document.querySelector('.binder-book');
+function paint(layer) {
+  const canvas = document.createElement('canvas');
+  canvas.width = BINDER_PX_W; canvas.height = BINDER_PX_H;
+  renderBinder(canvas.getContext('2d'), layer);
+  return canvas.toDataURL();
+}
+const art = {book:paint('book'),rings:paint('rings')};
+function image(src, className, alt='') {
+  const img=document.createElement('img');
+  img.src=src; img.className=className; img.alt=alt; img.draggable=false;
+  return img;
+}
+book.append(image(art.book,'pixel-canvas binder-layer binder-base','Open binder with blank pages'), image(art.rings,'pixel-canvas binder-layer binder-rings'));
+let spread=0, turning=false;
+const previous=document.createElement('button'), next=document.createElement('button');
+previous.className='binder-page-control binder-page-previous'; previous.setAttribute('aria-label','Previous pages');
+next.className='binder-page-control binder-page-next'; next.setAttribute('aria-label','Next pages');
+previous.onclick=()=>turn(-1); next.onclick=()=>turn(1);
+book.append(previous,next);
+function update() {
+  previous.disabled=turning || spread===0; next.disabled=turning || spread===5;
+  book.setAttribute('aria-label',`Book spread ${spread+1} of 6`);
+}
+function turn(dir) {
+  const to=spread+dir;
+  if(turning || to<0 || to>5)return;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) { spread=to; update(); return; }
+  turning=true; update();
+  const leaf=document.createElement('div');
+  leaf.className=`binder-leaf ${dir===1?'leaf-next':'leaf-prev'}`; leaf.setAttribute('aria-hidden','true');
+  Object.assign(leaf.style,{left:`${61/122*100}%`,top:`${2/72*100}%`,width:`${54/122*100}%`,height:`${62/72*100}%`});
+  for (const [half,x] of [['front',61],['back',7]]) {
+    const face=document.createElement('div'); face.className=`leaf-face leaf-${half}`;
+    const img=image(art.book,'pixel-canvas binder-face-art');
+    Object.assign(img.style,{width:`${122/54*100}%`,height:`${72/62*100}%`,left:`${-x/54*100}%`,top:`${-2/62*100}%`});
+    face.append(img); leaf.append(face);
+  }
+  leaf.addEventListener('animationend',e=>{if(e.target!==leaf)return; spread=to;turning=false;leaf.remove();update();});
+  book.append(leaf);
+}
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();turn(1);}else if(e.key==='ArrowLeft'){e.preventDefault();turn(-1);}});
+update();
+
+</script></body></html>
